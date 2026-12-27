@@ -473,6 +473,7 @@ void bf_command(const char* line)
     else if (!strcmp(w, "FAST_FORWARD") || !strcmp(w, "FAST_FORWARD_HOLD")) ff = !ff;
     else if (!strcmp(w, "PAUSE_TOGGLE")) paused = !paused;
     else if (!strcmp(w, "MENU_TOGGLE")) frontend_menu();
+    else if (!strcmp(w, "OCR") || !strcmp(w, "OCR_LOOKUP")) frontend_menu_ocr();
     else if (!strcmp(w, "SCREENSHOT")) frontend_screenshot();
     else if (!strcmp(w, "GRAB_PANEL")) frontend_panel_grab();
     else if (!strcmp(w, "RESET")) { g_core.reset(); ra_reset(); }
