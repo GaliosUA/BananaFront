@@ -11,10 +11,11 @@ SRC_COMMON := src/main.c src/core.c src/util.c src/resample.c src/statefile.c sr
 # Optional OCR (Safir VOCR + dict): make ... OCR=1 SAFIR_DIR=/path/to/safir
 ifdef OCR
 SAFIR_DIR ?= ../OCR/safir
-OCR_SRC := src/ocr_lookup.c \
+OCR_SRC := src/ocr_lookup.c src/anki_net.c \
 	$(SAFIR_DIR)/core/safir_ledger.c $(SAFIR_DIR)/core/ocr/safir_ocr_vocr.c \
 	$(SAFIR_DIR)/core/dict/safir_deinflect.c $(SAFIR_DIR)/core/dict/safir_dict.c $(SAFIR_DIR)/core/dict/safir_inflate.c \
 	$(SAFIR_DIR)/core/layout/safir_text.c $(SAFIR_DIR)/core/crop/safir_crop.c $(SAFIR_DIR)/core/crop/safir_jpeg_crop.c $(SAFIR_DIR)/core/crop/safir_prescan.c \
+	$(SAFIR_DIR)/core/anki/safir_anki.c \
 	$(SAFIR_DIR)/libs/vocr/vocr.c $(SAFIR_DIR)/libs/vocr/vocr_lines.c $(SAFIR_DIR)/libs/vocr/vocr_textspot6.c $(SAFIR_DIR)/libs/vocr/vocr_lines_rows.c $(SAFIR_DIR)/libs/picojpeg/picojpeg.c
 OCR_DEFS := -DDSFLIP_OCR=1 -DNDEBUG -Isrc/third_party/stb -Isrc/third_party/safir_override -I$(SAFIR_DIR)/include -I$(SAFIR_DIR)/libs/vocr -I$(SAFIR_DIR)/libs/picojpeg -I$(SAFIR_DIR)/core/ocr
 else
