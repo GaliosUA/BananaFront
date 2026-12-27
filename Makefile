@@ -8,11 +8,24 @@ VERSION := $(shell git describe --always --dirty 2>/dev/null || echo dev)
 
 SRC_COMMON := src/main.c src/core.c src/util.c src/resample.c src/statefile.c src/unzip.c src/memmap.c src/input.c \
 	src/frontend.c src/cpugov.c src/gpufloor.c src/archive.c src/ra.c src/menu.c src/menu_host.c src/lang.c src/third_party/bcomp/bcomp.c
-SRC_DEVICE := $(SRC_COMMON) src/kms.c src/shader.c src/audio.c
-SRC_HOST := $(SRC_COMMON) src/video_null.c src/audio_null.c
+# Optional OCR (Safir VOCR + dict): make ... OCR=1 SAFIR_DIR=/path/to/safir
+ifdef OCR
+SAFIR_DIR ?= ../OCR/safir
+OCR_SRC := src/ocr_lookup.c \
+	$(SAFIR_DIR)/core/safir_ledger.c $(SAFIR_DIR)/core/ocr/safir_ocr_vocr.c \
+	$(SAFIR_DIR)/core/dict/safir_deinflect.c $(SAFIR_DIR)/core/dict/safir_dict.c $(SAFIR_DIR)/core/dict/safir_inflate.c \
+	$(SAFIR_DIR)/core/layout/safir_text.c $(SAFIR_DIR)/core/crop/safir_crop.c $(SAFIR_DIR)/core/crop/safir_jpeg_crop.c $(SAFIR_DIR)/core/crop/safir_prescan.c \
+	$(SAFIR_DIR)/libs/vocr/vocr.c $(SAFIR_DIR)/libs/vocr/vocr_lines.c $(SAFIR_DIR)/libs/vocr/vocr_textspot6.c $(SAFIR_DIR)/libs/vocr/vocr_lines_rows.c $(SAFIR_DIR)/libs/picojpeg/picojpeg.c
+OCR_DEFS := -DDSFLIP_OCR=1 -DNDEBUG -Isrc/third_party/stb -Isrc/third_party/safir_override -I$(SAFIR_DIR)/include -I$(SAFIR_DIR)/libs/vocr -I$(SAFIR_DIR)/libs/picojpeg -I$(SAFIR_DIR)/core/ocr
+else
+OCR_SRC :=
+OCR_DEFS :=
+endif
+SRC_DEVICE := $(SRC_COMMON) src/kms.c src/shader.c src/audio.c $(OCR_SRC)
+SRC_HOST := $(SRC_COMMON) src/video_null.c src/audio_null.c $(OCR_SRC)
 WARN := -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-format-truncation
 MENU_WARN := -Wno-misleading-indentation -Wno-unused-function -Wno-unused-variable -Wno-unused-const-variable
-DEFS := -DBF_VERSION=\"$(VERSION)\" -DRC_CLIENT_SUPPORTS_HASH -DRC_DISABLE_LUA
+DEFS := -DBF_VERSION=\"$(VERSION)\" -DRC_CLIENT_SUPPORTS_HASH -DRC_DISABLE_LUA $(OCR_DEFS)
 RC := src/third_party/rcheevos
 RC_SRC := $(RC)/src/rc_client.c $(RC)/src/rc_compat.c $(RC)/src/rc_util.c $(RC)/src/rc_version.c \
 	$(RC)/src/rc_libretro.c $(wildcard $(RC)/src/rcheevos/*.c) $(wildcard $(RC)/src/rapi/*.c) \

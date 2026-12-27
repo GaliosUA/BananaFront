@@ -531,6 +531,7 @@ static void job(const char* j)
     else if (!strcmp(j, "menu")) frontend_menu();
     else if (!strcmp(j, "pause")) paused = !paused;
     else if (!strcmp(j, "screenshot")) frontend_screenshot();
+    else if (!strcmp(j, "ocr")) frontend_menu_ocr();
 }
 
 static bool hotkeys_on;
@@ -578,12 +579,20 @@ static void load_jobs(void)
     static const char* const DATA = "/data/banana/settings.conf", * const ETC = "/etc/banana/settings.conf";
     for (unsigned i = 0; i < 4; i++) {
         char v[32] = "";
-        if (!bf_system_setting(DATA, ETC, B[i].key, A.system, v, sizeof v))
+        int explicit = bf_system_setting(DATA, ETC, B[i].key, A.system, v, sizeof v);
+        if (!explicit)
             snprintf(v, sizeof v, "%s", B[i].def);
         const char* env = getenv(B[i].key);  // (tests)
-        if (env) snprintf(v, sizeof v, "%s", env);
+        if (env) { snprintf(v, sizeof v, "%s", env); explicit = 1; }
+        /* OCR shortcut: allow "ocr" job; default L3 to OCR when not explicitly configured (personal-use default).
+         * Disable with BANANAFRONT_OCR_BUTTON=0 or by setting ra_btn_l3 explicitly. */
+        if (!explicit && !strcmp(v, "game") && B[i].id == RETRO_DEVICE_ID_JOYPAD_L3) {
+            const char *oe = getenv("BANANAFRONT_OCR_BUTTON");
+            if (!oe || (strcmp(oe, "0") && strcmp(oe, "off") && strcmp(oe, "none")))
+                snprintf(v, sizeof v, "ocr");
+        }
         if (!strcmp(v, "ff") || !strcmp(v, "save") || !strcmp(v, "load") || !strcmp(v, "menu") || !strcmp(v, "pause") ||
-            !strcmp(v, "screenshot") || !strcmp(v, "none")) {
+            !strcmp(v, "screenshot") || !strcmp(v, "ocr") || !strcmp(v, "none")) {
             snprintf(jobs[B[i].id], sizeof jobs[0], "%s", v);
             job_mask |= 1u << B[i].id;
         }

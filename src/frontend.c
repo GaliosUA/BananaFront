@@ -402,7 +402,9 @@ void frontend_panel_grab(void)
 }
 
 __attribute__((weak)) void bf_menu_open(void) { bf_log("menu: not built in"); }
+__attribute__((weak)) void bf_menu_open_ocr(void) { bf_menu_open(); }
 void frontend_menu(void) { bf_menu_open(); }
+void frontend_menu_ocr(void) { bf_menu_open_ocr(); }
 
 void frontend_fps_toggle(void)
 {

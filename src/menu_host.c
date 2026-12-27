@@ -201,13 +201,19 @@ static void opt_set(void* ctx, int i, int v)
 }
 
 static bool inited, open_req;
+static int open_start;
 
 // F + X, F alone, MENU_TOGGLE: asked here, opened by main's loop between frames (never from inside the command
 // reader or the input reader, which the menu's own loop calls again); asked while open: it closes
 void bf_menu_open(void)
 {
     if (menu_open) close_req = true;
-    else open_req = true;
+    else { open_req = true; open_start = 0; }
+}
+void bf_menu_open_ocr(void)
+{
+    if (menu_open) { /* already open: ignore */ }
+    else { open_req = true; open_start = 5; }
 }
 
 bool bf_menu_run_pending(void)
@@ -248,7 +254,8 @@ bool bf_menu_run_pending(void)
     frontend_overlay_pause(true);
     bf_input_raw(true);
     bf_audio_pause(true);
-    const int ok = bmenu_run(0);
+    const int ok = bmenu_run(open_start);
+    open_start = 0;
     bf_audio_pause(false);
     bf_input_raw(false);
     bf_video_canvas_done();

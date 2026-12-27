@@ -47,6 +47,10 @@
 #include "lang.h"
 #include "menu.h"
 #include "ra.h"
+#include "video.h"
+#ifdef DSFLIP_OCR
+#include "ocr_lookup.h"
+#endif
 
 static bmenu_host H;
 static void mlog(const char *fmt, ...) {
@@ -551,9 +555,9 @@ static void load_wav(int id, const char *path) {
 static void play(int id) { if (snd_ok[id] && H.sound_play) H.sound_play(H.ctx, id); }
 
 /* ---------- state ---------- */
-enum { SC_MAIN, SC_SAVE, SC_LOAD, SC_SET, SC_QUIT, SC_OVERWRITE, SC_BUSY, SC_MIC, SC_RESTART, SC_CHEAT, SC_QUIT_NOSAVE, SC_KEYS };
+enum { SC_MAIN, SC_SAVE, SC_LOAD, SC_SET, SC_QUIT, SC_OVERWRITE, SC_BUSY, SC_MIC, SC_RESTART, SC_CHEAT, SC_QUIT_NOSAVE, SC_KEYS, SC_OCR };
 static int enabled = -1, inited, open_, scr, sel_main, sel_slot, sel_set, dirty_top, dirty_bot;
-#define MAIN_BRI 6                                /* sel_main: the main page's Brightness row, under the tiles */
+#define MAIN_BRI 100                              /* sel_main: the main page's Brightness row, under the tiles */
 static int main_col;                              /* the tiles' column the d-pad came down from (back up to it) */
 static char busy_msg[96];
 
@@ -806,9 +810,105 @@ static void draw_top(void) {
     }
 }
 
+static void redraw(void);
+/* ---------- OCR lookup (Safir VOCR + dict) ---------- */
+static int ocr_have, ocr_busy;
+static char ocr_msg[128];
+static int ocr_scroll;
+static int ocr_sel; /* selected flat word index */
+static int ocr_show_gloss;
+static int ocr_flat_n;
+#ifdef DSFLIP_OCR
+static OcrResult ocr_res;
+static int ocr_flat_line[OCR_MAX_LINES * OCR_MAX_WORDS];
+static int ocr_flat_word[OCR_MAX_LINES * OCR_MAX_WORDS];
+
+static void ocr_build_flat(void) {
+    ocr_flat_n = 0;
+    for (int li = 0; li < ocr_res.n_lines; li++) {
+        OcrLine *ol = &ocr_res.lines[li];
+        for (int wi = 0; wi < ol->n_words; wi++) {
+            if (ol->words[wi].n_matches <= 0) continue;
+            if (ocr_flat_n >= OCR_MAX_LINES * OCR_MAX_WORDS) return;
+            ocr_flat_line[ocr_flat_n] = li;
+            ocr_flat_word[ocr_flat_n] = wi;
+            ocr_flat_n++;
+        }
+    }
+}
+
+static int ocr_init_once(void) {
+    static int tried, ok;
+    if (ok) return 1;
+    if (tried) return 0;
+    tried = 1;
+    const char *dir = getenv("BANANAFRONT_OCR_DIR");
+    if (!dir || !dir[0]) dir = getenv("DSFLIP_OCR_DIR");
+    if (!dir || !dir[0]) dir = "/data/banana/ocr";
+    char model[512], spot[512], dict[512];
+    snprintf(model, sizeof(model), "%s/VOCR6.2_N_w8g2.vocr", dir);
+    snprintf(spot, sizeof(spot), "%s/textspot8_t64n8c16_w8.vtsp", dir);
+    snprintf(dict, sizeof(dict), "%s/kotonohate_en.bin", dir);
+    /* spotter/dict optional */
+    if (access(model, R_OK) != 0) { snprintf(ocr_msg, sizeof(ocr_msg), "No OCR model: %.80s", model); return 0; }
+    if (access(spot, R_OK) != 0) spot[0] = 0;
+    if (access(dict, R_OK) != 0) dict[0] = 0;
+    if (ocr_lookup_init(model, spot[0]?spot:NULL, dict[0]?dict:NULL) != 0) {
+        snprintf(ocr_msg, sizeof(ocr_msg), "OCR init: %.100s", ocr_lookup_last_error());
+        return 0;
+    }
+    ok = 1;
+    return 1;
+}
+
+static void ocr_open(void) {
+    scr = SC_OCR;
+    ocr_scroll = 0;
+    ocr_sel = 0;
+    ocr_show_gloss = 0;
+    ocr_flat_n = 0;
+    dirty_bot = 1;
+    if (ocr_busy) return;
+    if (!ocr_init_once()) { ocr_have = 0; return; }
+    ocr_busy = 1;
+    snprintf(ocr_msg, sizeof(ocr_msg), "Reading screen...");
+    dirty_bot = 1;
+    redraw();
+
+    int w = 0, h = 0;
+    uint32_t *px = bf_video_grab(&w, &h);
+    if (!px || w <= 0 || h <= 0) {
+        free(px);
+        snprintf(ocr_msg, sizeof(ocr_msg), "No frame to read");
+        ocr_have = 0; ocr_busy = 0; dirty_bot = 1; return;
+    }
+    int rc = ocr_lookup_run(px, w, h, w * 4, 0, &ocr_res);
+    free(px);
+    ocr_busy = 0;
+    if (rc != 0 || ocr_res.n_lines == 0) {
+        ocr_have = 0;
+        snprintf(ocr_msg, sizeof(ocr_msg), "%s", ocr_res.error[0] ? ocr_res.error : "No text found");
+    } else {
+        ocr_have = 1;
+        ocr_msg[0] = 0;
+        ocr_build_flat();
+        ocr_sel = 0;
+    }
+    dirty_bot = 1;
+}
+#else
+static void ocr_open(void) {
+    scr = SC_OCR; ocr_have = 0; ocr_busy = 0; ocr_scroll = 0; ocr_sel = 0; ocr_show_gloss = 0;
+    snprintf(ocr_msg, sizeof(ocr_msg), "OCR not built in this build");
+    dirty_bot = 1;
+}
+#endif
+
 /* ---------- bottom panel ---------- */
 typedef struct { int x0, y0, x1, y1; } rect;
-static rect R_TILE[6], R_SLOT[NSLOT], R_ROW[8], R_BAR[8], R_FOOT_L, R_FOOT_R, R_HEAD_B, R_DLG_B, R_DLG_A, R_DLG_X, R_UNDO, R_MBRI, R_MBRI_BAR, R_KEYS;
+#define NTILES 7
+static rect R_TILE[NTILES], R_SLOT[NSLOT], R_ROW[8], R_BAR[8], R_FOOT_L, R_FOOT_R, R_HEAD_B, R_DLG_B, R_DLG_A, R_DLG_X, R_UNDO, R_MBRI, R_MBRI_BAR, R_KEYS;
+static rect R_OCR_WORD[64]; static int R_OCR_WORD_N;
 static int in_rect(rect r, int x, int y) { return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1; }
 
 static void keycap(canvas *c, int x, int y, int sz, const char *k) {   /* the theme's light square with a button letter */
@@ -828,8 +928,10 @@ static rect pill(canvas *c, int x, int y, int right, const char *k, const char *
 }
 static const char *const IC_RESTART[12] = { "............", "....####.#..", "...#....##..", "..#....###..", ".#..........", ".#..........",
     ".#..........", ".#........#.", "..#......#..", "...#....#...", "....####....", "............" };
-static const char *tile_label[6] = { "Resume", "Save", "Load", "Quick settings", "Restart game", "Quit game" };
-static const char *const *tile_icon[6] = { IC_PLAY, IC_SAVE, IC_LOAD, IC_SLIDERS, IC_RESTART, IC_EXIT };
+static const char *const IC_OCR[12]     = { "..####......", ".#....#.....", "#......#....", "#......#....", "#......#....", ".#....#.....",
+    "..####.#....", ".......#....", "........#...", ".........#..", "............", "............" };
+static const char *tile_label[7] = { "Resume", "Save", "Load", "Quick settings", "OCR lookup", "Restart game", "Quit game" };
+static const char *const *tile_icon[7] = { IC_PLAY, IC_SAVE, IC_LOAD, IC_SLIDERS, IC_OCR, IC_RESTART, IC_EXIT };
 
 /* the Hotkeys page's rows, from the frontend when it opens */
 #define NKEYS 12
@@ -905,27 +1007,29 @@ static void draw_bottom(void) {
     if (s == SC_MAIN) {
         char sub[120]; snprintf(sub, sizeof sub, "%s", gtitle);
         draw_header(c, "Paused", sub, 0);
-        int rh = S(54), gap = S(12), ty1 = gy1 - rh - S(10), tw = (gx1 - gx0 - 2 * gap) / 3, th = (ty1 - gy0 - gap) / 2;
+        int rh = S(54), gap = S(10), ty1 = gy1 - rh - S(10), cols = 4, rows = 2;
+        int tw = (gx1 - gx0 - (cols - 1) * gap) / cols, th = (ty1 - gy0 - gap) / rows;
         int nb = newest_slot();
-        for (int i = 0; i < 6; i++) {
-            int x = gx0 + (i % 3) * (tw + gap), y = gy0 + (i / 3) * (th + gap), sel = i == sel_main, red = i == 5;
+        for (int i = 0; i < NTILES; i++) {
+            int x = gx0 + (i % cols) * (tw + gap), y = gy0 + (i / cols) * (th + gap), sel = i == sel_main, red = i == 6;
             R_TILE[i] = (rect){ x, y, x + tw, y + th };
             uint32_t bd = sel ? (red ? C_REDL : C_LIGHT) : (red ? C_REDDIM : C_BORDER), bg = sel ? (red ? C_RED : C_BLUE) : C_PANEL;
             uint32_t fg = sel ? (red ? 0xffffff : C_ONSEL) : (red ? C_REDL : C_LIGHT), sub2 = sel ? (red ? 0xffd6dc : C_ONSELSUB) : (red ? 0xc98a92 : C_GREY);
             box(c, x, y, x + tw, y + th, S(14), bw, bd, bg);
-            int k = S(4) < 2 ? 2 : S(4), cy = y + (th - S(108)) / 2;   /* icon, name and hint, centred in the tile */
+            int k = S(4) < 2 ? 2 : S(4), cy = y + (th - S(102)) / 2;   /* icon, name and hint, centred in the tile */
             bitmap(c, tile_icon[i], 12, x + (tw - 12 * k) / 2, cy, k, fg);
-            mq_pick = sel; text(c, &F_MED, tile_label[i], x + tw / 2.0f, cy + S(60), S(20), fg, tw - S(16), 1); mq_pick = 0;
+            mq_pick = sel; text(c, &F_MED, tile_label[i], x + tw / 2.0f, cy + S(58), S(18), fg, tw - S(12), 1); mq_pick = 0;
             char h[64] = "";
             switch (i) {
             case 0: snprintf(h, sizeof h, "or press F"); break;
             case 1: snprintf(h, sizeof h, "%d slots", NSLOT); break;
             case 2: if (nb >= 0) snprintf(h, sizeof h, "last: slot %d", nb + 1); else snprintf(h, sizeof h, "no saves yet"); break;
-            case 3: snprintf(h, sizeof h, H.opt_count && H.opt_count(H.ctx) ? "volume, shader, effects" : "volume, brightness"); break;
-            case 4: snprintf(h, sizeof h, "from the title screen"); break;
-            case 5: snprintf(h, sizeof h, H.resume_on ? "keeps your spot" : "back to the menu"); break;
+            case 3: snprintf(h, sizeof h, H.opt_count && H.opt_count(H.ctx) ? "volume, shader..." : "volume, brightness"); break;
+            case 4: snprintf(h, sizeof h, "read JP text"); break;
+            case 5: snprintf(h, sizeof h, "from title screen"); break;
+            case 6: snprintf(h, sizeof h, H.resume_on ? "keeps your spot" : "back to menu"); break;
             }
-            text(c, &F_REG, h, x + tw / 2.0f, cy + S(92), S(14), sub2, tw - S(16), 1);
+            text(c, &F_REG, h, x + tw / 2.0f, cy + S(86), S(13), sub2, tw - S(12), 1);
         }
         R_MBRI = (rect){ gx0, gy1 - rh, gx1, gy1 };
         level_row(c, gx0, gy1 - rh, gx1, rh, sel_main == MAIN_BRI, IC_SUN, "Brightness", bri, &R_MBRI_BAR);
@@ -1085,6 +1189,120 @@ static void draw_bottom(void) {
         if (n > 1) text(c, &F_REG, l2, x0 + S(22), my1 + S(50), S(16), C_BODY, x1 - x0 - S(44), 0);
         text(c, &F_REG, "A: blow for 3 s, for when the real mic isn't picked up", gx0 + S(4), y1 + S(16), S(16), C_GREY, gx1 - gx0, 0);
     }
+    else if (s == SC_OCR) {
+        draw_header(c, "OCR lookup", "D-pad: move word  A: gloss  Tap: select", 1);
+        R_OCR_WORD_N = 0;
+        if (ocr_busy) {
+            text(c, &F_MED, ocr_msg, gx0 + S(10), gy0 + S(20), S(22), C_LIGHT, gx1-gx0, 0);
+        } else if (!ocr_have) {
+            text(c, &F_MED, ocr_msg[0] ? ocr_msg : "No Japanese text found", gx0 + S(10), gy0 + S(20), S(20), C_GREY, gx1-gx0, 0);
+            text(c, &F_REG, "Tip: use on a screen showing Japanese dialogue/text.", gx0 + S(10), gy0 + S(60), S(16), C_DIM, gx1-gx0, 0);
+        }
+#ifdef DSFLIP_OCR
+        else {
+            int y = gy0;
+            char info[96];
+            snprintf(info, sizeof(info), "%d line%s  %.0fms", ocr_res.n_lines, ocr_res.n_lines==1?"":"s", ocr_res.total_ms);
+            text(c, &F_REG, info, gx1 - S(8), gy0 - S(18), S(13), C_GREY, 0, 2);
+
+            /* Sentence area */
+            for (int i = 0; i < ocr_res.n_lines; i++) {
+                OcrLine *ol = &ocr_res.lines[i];
+                box(c, gx0, y, gx1, y + S(30), S(6), 1, C_LINE, C_PANEL);
+                text(c, &F_MED, ol->text[0] ? ol->text : "(?)", gx0 + S(10), y + S(5), S(18), C_LIGHT, gx1-gx0-S(20), 0);
+                y += S(34);
+            }
+
+            /* Word chips (selectable) */
+            int wx = gx0;
+            int wy = y;
+            int chip_h = S(24);
+            for (int fi = 0; fi < ocr_flat_n; fi++) {
+                OcrWord *ow = &ocr_res.lines[ocr_flat_line[fi]].words[ocr_flat_word[fi]];
+                int tw = text_w(&F_REG, ow->word, S(14), 9999);
+                int cw = tw + S(16);
+                if (cw < S(28)) cw = S(28);
+                if (wx + cw > gx1 && wx > gx0) { wx = gx0; wy += chip_h + S(4); }
+                int sel = (fi == ocr_sel);
+                box(c, wx, wy, wx + cw, wy + chip_h, S(4), 1, sel ? C_BLUE : C_LINE, sel ? C_BLUE : C_PANEL);
+                text(c, &F_REG, ow->word, wx + S(8), wy + S(4), S(14), sel ? C_ONSEL : C_CYAN, 0, 0);
+                if (R_OCR_WORD_N < 64) {
+                    R_OCR_WORD[R_OCR_WORD_N] = (rect){ wx, wy, wx + cw, wy + chip_h };
+                    R_OCR_WORD_N++;
+                }
+                wx += cw + S(4);
+            }
+            if (ocr_flat_n == 0) {
+                text(c, &F_REG, "No dictionary words found.", gx0 + S(10), wy, S(15), C_GREY, gx1-gx0-S(20), 0);
+                wy += S(22);
+            } else {
+                wy += chip_h + S(8);
+            }
+
+            /* Divider / gloss area */
+            int gy2top = wy;
+            if (gy2top < gy0 + S(120)) gy2top = gy0 + S(120);
+            fill(c, gx0, gy2top, gx1, gy2top + 1, C_LINE, 1.0f);
+            gy2top += S(8);
+            int gloss_top = gy2top;
+
+            if (ocr_show_gloss && ocr_sel >= 0 && ocr_sel < ocr_flat_n) {
+                OcrWord *ow = &ocr_res.lines[ocr_flat_line[ocr_sel]].words[ocr_flat_word[ocr_sel]];
+                int gy2 = gloss_top - ocr_scroll;
+                /* selected word title */
+                char title[320];
+                if (ow->matches[0].reading[0] && strcmp(ow->word, ow->matches[0].reading) != 0)
+                    snprintf(title, sizeof(title), "%s  [%s]", ow->word, ow->matches[0].reading);
+                else
+                    snprintf(title, sizeof(title), "%s", ow->word);
+                if (gy2 + S(20) >= gloss_top && gy2 < gy1)
+                    text(c, &F_MED, title, gx0 + S(10), gy2, S(20), C_LIGHT, gx1-gx0-S(20), 0);
+                gy2 += S(28);
+                for (int mi = 0; mi < ow->n_matches; mi++) {
+                    OcrMatch *m = &ow->matches[mi];
+                    if (mi > 0 && m->reading[0] && strcmp(ow->word, m->reading) != 0) {
+                        if (gy2 + S(16) >= gloss_top && gy2 < gy1)
+                            text(c, &F_REG, m->reading, gx0 + S(12), gy2, S(14), C_CYAN, gx1-gx0-S(24), 0);
+                        gy2 += S(20);
+                    }
+                    const char *p = m->gloss;
+                    char ln[256];
+                    int maxw = gx1 - gx0 - S(28);
+                    while (*p) {
+                        while (*p == ' ') p++;
+                        if (!*p) break;
+                        int len = 0; int last_space = -1; ln[0] = 0;
+                        while (p[len] && p[len] != '\n') {
+                            ln[len] = p[len];
+                            if (p[len] == ' ') last_space = len;
+                            len++;
+                            if (len >= (int)sizeof(ln) - 1) break;
+                            ln[len] = 0;
+                            if (text_w(&F_REG, ln, S(15), 9999) > maxw) {
+                                if (last_space > 0) { len = last_space; ln[len] = 0; }
+                                else { len--; if (len < 1) len = 1; ln[len] = 0; }
+                                break;
+                            }
+                        }
+                        ln[len] = 0;
+                        if (gy2 + S(16) >= gloss_top && gy2 < gy1)
+                            text(c, &F_REG, ln, gx0 + S(14), gy2, S(15), C_BODY, gx1-gx0-S(28), 0);
+                        gy2 += S(20);
+                        p += len;
+                        if (*p == '\n') p++;
+                        while (*p == ' ') p++;
+                        if (gy2 > gy1 + S(400)) { p = ""; break; }
+                    }
+                    gy2 += S(6);
+                }
+                if (ow->n_matches == 0 && gy2 + S(16) >= gloss_top && gy2 < gy1)
+                    text(c, &F_REG, "No dictionary match.", gx0 + S(12), gy2, S(15), C_GREY, gx1-gx0-S(24), 0);
+            } else {
+                text(c, &F_REG, "Tap a word, or use D-pad left/right then A.", gx0 + S(10), gy2top, S(15), C_GREY, gx1-gx0-S(20), 0);
+            }
+        }
+    }
+#endif
     /* footer */
     int fy = c->h - S(56);
     const char *bl = s == SC_MAIN ? "Resume" : "Back", *al = "Select", *mid = "";
@@ -1093,6 +1311,7 @@ static void draw_bottom(void) {
     else if (s == SC_CHEAT) al = H.cheat_count(H.ctx) ? (H.cheat_get(H.ctx, sel_cheat) ? "Turn off" : "Turn on") : "Back";
     else if (s == SC_MIC) al = "Blow for 3 s";
     else if (s == SC_KEYS) al = "OK";
+    else if (s == SC_OCR) al = "Show gloss";
     if (s == SC_MAIN) mid = "D-pad or tap";
     /* the translator, where the menu's language shows (the file's translated-by: "简体中文 · Majirefy") */
     char credit[160];
@@ -1167,6 +1386,7 @@ static void do_load(int n) {
     play(SND_SELECT); close_menu();
 }
 static void back(void);
+static void redraw(void);
 static void activate(void) {
     switch (scr) {
     case SC_MAIN:
@@ -1181,10 +1401,16 @@ static void activate(void) {
         }
         case 3: scr = SC_SET; sel_set = 0; vol = volume_get(); if (vol < 0) vol = 50; bri = brightness_get();
                 play(SND_SELECT); dirty_top = dirty_bot = 1; break;
-        case 4: scr = SC_RESTART; play(SND_SELECT); dirty_bot = 1; break;
-        case 5: scr = SC_QUIT; play(SND_SELECT); dirty_bot = 1; break;
+        case 4: ocr_open(); break;
+        case 5: scr = SC_RESTART; play(SND_SELECT); dirty_bot = 1; break;
+        case 6: scr = SC_QUIT; play(SND_SELECT); dirty_bot = 1; break;
         case MAIN_BRI: play(SND_SELECT); break;   /* (left / right change it) */
         }
+        break;
+    case SC_OCR:
+#ifdef DSFLIP_OCR
+        if (ocr_sel >= 0 && ocr_sel < ocr_flat_n) { ocr_show_gloss = 1; ocr_scroll = 0; play(SND_SELECT); dirty_bot = 1; }
+#endif
         break;
     case SC_SAVE: if (SL[sel_slot].used) { scr = SC_OVERWRITE; play(SND_SELECT); dirty_bot = 1; } else do_save(sel_slot); break;
     case SC_OVERWRITE: do_save(sel_slot); break;
@@ -1229,6 +1455,12 @@ static void back(void) {
     case SC_QUIT: case SC_RESTART: scr = SC_MAIN; dirty_bot = 1; break;
     case SC_QUIT_NOSAVE: scr = SC_QUIT; dirty_bot = 1; break;
     case SC_MIC: case SC_CHEAT: scr = SC_SET; dirty_bot = 1; break;
+#ifdef DSFLIP_OCR
+    case SC_OCR:
+        if (ocr_show_gloss) { ocr_show_gloss = 0; ocr_scroll = 0; dirty_bot = 1; }
+        else { scr = SC_MAIN; dirty_top = dirty_bot = 1; }
+        break;
+#endif
     default: scr = SC_MAIN; dirty_top = dirty_bot = 1; break;
     }
 }
@@ -1247,12 +1479,12 @@ static void nav(int dx, int dy) {
     if (scr == SC_MAIN) {
         if (sel_main == MAIN_BRI) {               /* the Brightness row: left / right change it, up is the tiles */
             if (dx) { adjust_main_bri(dx); return; }
-            if (dy < 0) { sel_main = 3 + main_col; moved = 1; }
+            if (dy < 0) { sel_main = 4 + main_col; if (sel_main >= NTILES) sel_main = NTILES - 1; moved = 1; }
         } else {
-            int c = sel_main % 3, r = sel_main / 3;
-            if (dx) { int n = c + dx; if (n >= 0 && n < 3) { c = n; moved = 1; } }
-            if (dy) { int n = r + dy; if (n >= 0 && n < 2) { r = n; moved = 1; } else if (n == 2) { main_col = c; sel_main = MAIN_BRI; moved = 1; } }
-            if (sel_main != MAIN_BRI) sel_main = r * 3 + c;
+            int c = sel_main % 4, r = sel_main / 4;
+            if (dx) { int n = c + dx; if (n >= 0 && n < 4) { c = n; moved = 1; } }
+            if (dy) { int n = r + dy; if (n >= 0 && n < 2) { r = n; moved = 1; } else if (n == 2) { main_col = c; if (main_col > 3) main_col = 3; sel_main = MAIN_BRI; moved = 1; } }
+            if (sel_main != MAIN_BRI) { int ns = r * 4 + c; if (ns >= NTILES) ns = NTILES - 1; sel_main = ns; }
         }
     } else if (scr == SC_SAVE || scr == SC_LOAD) {
         int c = sel_slot % 4, r = sel_slot / 4;
@@ -1267,6 +1499,24 @@ static void nav(int dx, int dy) {
         int n = H.cheat_count(H.ctx), m = sel_cheat + dy + dx * CHEAT_ROWS;
         if (m < 0) m = 0; if (m > n - 1) m = n - 1;
         if (n && m != sel_cheat) { sel_cheat = m; moved = 1; }
+#ifdef DSFLIP_OCR
+    } else if (scr == SC_OCR) {
+        if (dx && ocr_flat_n > 0) {
+            int n = ocr_sel + dx;
+            if (n < 0) n = 0;
+            if (n >= ocr_flat_n) n = ocr_flat_n - 1;
+            if (n != ocr_sel) { ocr_sel = n; ocr_scroll = 0; moved = 1; }
+        }
+        if (dy) {
+            if (ocr_show_gloss) { ocr_scroll += dy * 30; if (ocr_scroll < 0) ocr_scroll = 0; moved = 1; }
+            else if (ocr_flat_n > 0) {
+                int n = ocr_sel + dy;
+                if (n < 0) n = 0;
+                if (n >= ocr_flat_n) n = ocr_flat_n - 1;
+                if (n != ocr_sel) { ocr_sel = n; ocr_scroll = 0; moved = 1; }
+            }
+        }
+#endif
     }
     if (moved) { play(SND_MOVE); dirty_bot = 1; }
 }
@@ -1281,10 +1531,10 @@ static void tap(int px, int py) {               /* a touch-down on the bottom pa
     if (in_rect(R_FOOT_R, px, py)) { activate(); return; }
     if (scr == SC_LOAD && undo_ok && in_rect(R_UNDO, px, py)) { do_load(-1); return; }
     if (scr == SC_MAIN) {
-        for (int i = 0; i < 6; i++) if (in_rect(R_TILE[i], px, py)) { sel_main = i; dirty_bot = 1; activate(); return; }
+        for (int i = 0; i < NTILES; i++) if (in_rect(R_TILE[i], px, py)) { sel_main = i; dirty_bot = 1; activate(); return; }
         if (in_rect(R_KEYS, px, py)) { keys_open(); return; }
         if (in_rect(R_MBRI, px, py)) {
-            if (sel_main != MAIN_BRI) { if (sel_main >= 3) main_col = sel_main - 3; sel_main = MAIN_BRI; }
+            if (sel_main != MAIN_BRI) { main_col = sel_main % 4; sel_main = MAIN_BRI; }
             if (in_rect(R_MBRI_BAR, px, py)) bri_set(bar_value(R_MBRI_BAR, px, &CV[1]));
             play(SND_MOVE); dirty_bot = 1; return;
         }
@@ -1295,6 +1545,14 @@ static void tap(int px, int py) {               /* a touch-down on the bottom pa
             else { sel_slot = n; play(SND_MOVE); dirty_top = dirty_bot = 1; }
             return;
         }
+#ifdef DSFLIP_OCR
+    } else if (scr == SC_OCR) {
+        for (int i = 0; i < R_OCR_WORD_N && i < ocr_flat_n; i++) if (in_rect(R_OCR_WORD[i], px, py)) {
+            ocr_sel = i; ocr_show_gloss = 1; ocr_scroll = 0;
+            play(SND_SELECT); dirty_bot = 1;
+            return;
+        }
+#endif
     } else if (scr == SC_SET) {
         for (int r = 0; r < nrows; r++) if (in_rect(R_ROW[r], px, py)) {
             if (sel_set != r) { sel_set = r; dirty_bot = 1; }
@@ -1352,7 +1610,8 @@ int bmenu_run(int start) {
     grab_background();
     dirty_top = dirty_bot = 1;
     play(SND_SELECT);
-    if (start) { sel_main = start == 1 ? 1 : start == 2 ? 2 : start == 3 ? 3 : 5; activate(); }
+    if (start == 5) { ocr_open(); }
+    else if (start) { sel_main = start == 1 ? 1 : start == 2 ? 2 : start == 3 ? 3 : 6; activate(); }
     long long clock_t0 = now_ms();
     { bmenu_ev e; while (H.poll(H.ctx, &e)) {} }   /* the press that opened it */
     while (open_) {
