@@ -854,16 +854,35 @@ static const char *ocr_dict_name(void) {
     if (strcmp(d, "kotonohate_en") == 0) return "kotonohate_en.bin";
     return "kotonohate_en.bin";
 }
+/* the selected dictionary's name/language for the Anki card's definition header */
+static const char *ocr_dict_label(void) {
+    const char *n = ocr_dict_name();
+    if (!strcmp(n, "kotonohate_en.bin")) return "Kotonohate EN";
+    if (!strcmp(n, "kotonohate_jp.bin")) return "Kotonohate JP";
+    return "JMdict";
+}
+static const char *ocr_dict_lang(void) { return !strcmp(ocr_dict_name(), "kotonohate_jp.bin") ? "ja" : "en"; }
+static int ocr_file_at(const char *dir, const char *name) {
+    char path[560]; snprintf(path, sizeof(path), "%s/%s", dir, name);
+    return access(path, R_OK) == 0;
+}
 
 static int ocr_init_once(void) {
     static int tried, ok;
     if (ok) return 1;
     if (tried) return 0;
     tried = 1;
-    const char *dir = getenv("BANANAFRONT_OCR_DIR");
-    if (!dir || !dir[0]) dir = getenv("DSFLIP_OCR_DIR");
-    if (!dir || !dir[0]) dir = "/data/banana/ocr";
-    { char test[560]; snprintf(test,sizeof(test),"%s/VOCR6.2_N_w8g2.vocr", dir); FILE *tf=fopen(test,"rb"); if(tf) fclose(tf); else dir="/usr/share/superdrastic/ocr"; }
+    const char *cands[3];
+    cands[0] = getenv("BANANAFRONT_OCR_DIR");
+    if (!cands[0] || !cands[0][0]) cands[0] = getenv("DSFLIP_OCR_DIR");
+    cands[1] = "/data/banana/ocr";
+    cands[2] = "/usr/share/superdrastic/ocr";
+    const char *dir = NULL;
+    for (int i = 0; i < 3 && !dir; i++)
+        if (cands[i] && cands[i][0] && ocr_file_at(cands[i], "VOCR6.2_N_w8g2.vocr") && ocr_file_at(cands[i], ocr_dict_name())) dir = cands[i];
+    for (int i = 0; i < 3 && !dir; i++)
+        if (cands[i] && cands[i][0] && ocr_file_at(cands[i], "VOCR6.2_N_w8g2.vocr")) dir = cands[i];
+    if (!dir) dir = cands[0] && cands[0][0] ? cands[0] : cands[1];
     char model[512], spot[512], dict[512];
     snprintf(model, sizeof(model), "%s/VOCR6.2_N_w8g2.vocr", dir);
     snprintf(spot, sizeof(spot), "%s/textspot8_t64n8c16_w8.vtsp", dir);
@@ -1012,6 +1031,8 @@ static void ocr_anki_send_selected(void) {
     f.misc_info = NULL;
     f.audio_filename = NULL;
     f.pos_mask = m->pos_mask;
+    f.dict_name = ocr_dict_label();
+    f.dict_lang = ocr_dict_lang();
 
     if (safir_anki_add_note_kiku_request2(&s, &f, req, sizeof(req), true) == 0) {
         snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "Anki: card too long"); return;
@@ -1564,7 +1585,7 @@ static void draw_bottom(void) {
                     text(c, &F_REG, ocr_anki_msg, gx0 + S(10), my, S(14), C_CYAN, gx1-gx0-S(20), 0);
                 }
             } else {
-                const char *hint = "Tap a word, or D-pad left/right then A. L/R: match  Y: send to Anki";
+                const char *hint = "Tap a word or D-pad. L/R: match.";
                 text(c, &F_REG, hint, gx0 + S(10), gy2top, S(15), C_GREY, gx1-gx0-S(20), 0);
                 if (ocr_anki_msg[0])
                     text(c, &F_REG, ocr_anki_msg, gx0 + S(10), gy2top + S(24), S(14), C_CYAN, gx1-gx0-S(20), 0);
@@ -1580,7 +1601,7 @@ static void draw_bottom(void) {
     else if (s == SC_CHEAT) al = H.cheat_count(H.ctx) ? (H.cheat_get(H.ctx, sel_cheat) ? "Turn off" : "Turn on") : "Back";
     else if (s == SC_MIC) al = "Blow for 3 s";
     else if (s == SC_KEYS) al = "OK";
-    else if (s == SC_OCR) { al = "Show gloss"; mid = "L/R match"; }
+    else if (s == SC_OCR) { al = "Show gloss"; }
     if (s == SC_MAIN) mid = "D-pad or tap";
     /* the translator, where the menu's language shows (the file's translated-by: "简体中文 · Majirefy") */
     char credit[160];
@@ -1591,7 +1612,11 @@ static void draw_bottom(void) {
     R_FOOT_R = pill(c, c->w - S(20), fy, 1, "A", al, C_CYAN, C_CYAN, C_DARK);
     R_UNDO = R_KEYS = (rect){ 0, 0, 0, 0 };
     if (s == SC_LOAD && undo_ok) R_UNDO = pill(c, R_FOOT_R.x0 - S(12), fy, 1, "Y", "Undo last load", C_GREY, C_LIGHT, C_PILLBG);
-    else if (s == SC_OCR) R_UNDO = pill(c, R_FOOT_R.x0 - S(12), fy, 1, "Y", "Send to Anki", C_GREY, C_LIGHT, C_PILLBG);
+    else if (s == SC_OCR) {
+        R_UNDO = pill(c, R_FOOT_R.x0 - S(12), fy, 1, "Y", "Send to Anki", C_GREY, C_LIGHT, C_PILLBG);
+        int hx = R_FOOT_L.x1 + S(12), hw = R_UNDO.x0 - hx - S(8);
+        if (hw > S(30)) text(c, &F_REG, "L/R: match", hx, fy + S(11), S(15), C_GREY, hw, 0);
+    }
     else {
         int keys = s == SC_MAIN && H.hotkey;
         if (keys) R_KEYS = pill(c, R_FOOT_R.x0 - S(12), fy, 1, "X", "Hotkeys", C_GREY, C_LIGHT, C_PILLBG);
