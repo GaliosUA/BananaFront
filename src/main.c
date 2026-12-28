@@ -81,6 +81,7 @@ bf_paths g_paths;
 static volatile sig_atomic_t sig_quit, sig_state;
 static bool quit;
 static bool ff, ff_hold, paused;
+static bool ocr_panel_paused;   /* OCRPANEL paused the game for banana-ui's panel */
 static int slot;
 static uint32_t job_mask;
 static char jobs[16][12];   // RETRO_DEVICE_ID_JOYPAD_* -> job name (PR #151's ra_btn_*)
@@ -474,6 +475,14 @@ void bf_command(const char* line)
     else if (!strcmp(w, "PAUSE_TOGGLE")) paused = !paused;
     else if (!strcmp(w, "MENU_TOGGLE")) frontend_menu();
     else if (!strcmp(w, "OCR") || !strcmp(w, "OCR_LOOKUP")) frontend_menu_ocr();
+    else if (!strcmp(w, "OCRPANEL")) { if (!paused) { paused = true; ocr_panel_paused = true; } bf_ocr_panel_run(); }
+    else if (!strcmp(w, "OCRSEL_PANEL")) bf_ocr_panel_sel(atoi(arg));
+    else if (!strcmp(w, "OCR_PREV")) bf_ocr_panel_sel(bf_ocr_panel_index() - 1);
+    else if (!strcmp(w, "OCR_NEXT")) bf_ocr_panel_sel(bf_ocr_panel_index() + 1);
+    else if (!strcmp(w, "OCR_MATCH_PREV")) bf_ocr_panel_match(-1);
+    else if (!strcmp(w, "OCR_MATCH_NEXT")) bf_ocr_panel_match(1);
+    else if (!strcmp(w, "OCR_SEND")) bf_ocr_panel_send();
+    else if (!strcmp(w, "OCR_CLOSE")) { if (ocr_panel_paused) { paused = false; ocr_panel_paused = false; } }
     else if (!strcmp(w, "SCREENSHOT")) frontend_screenshot();
     else if (!strcmp(w, "GRAB_PANEL")) frontend_panel_grab();
     else if (!strcmp(w, "RESET")) { g_core.reset(); ra_reset(); }

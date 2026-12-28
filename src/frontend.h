@@ -21,6 +21,11 @@ void frontend_menu_closed(void);
 void frontend_overlay_pause(bool p);        // before the core is closed
 void frontend_menu(void);        // F + X, MENU_TOGGLE
 void frontend_menu_ocr(void);    // open menu on OCR screen
+void bf_ocr_panel_run(void);     // OCR for banana-ui's lower panel: reports on stdout (menu.c)
+int bf_ocr_panel_index(void);
+void bf_ocr_panel_sel(int i);
+void bf_ocr_panel_match(int d);
+void bf_ocr_panel_send(void);
 void frontend_screenshot(void);
 void frontend_panel_grab(void);  // GRAB_PANEL: the game plane as shown (after the shader)  // F + SELECT, SCREENSHOT
 void frontend_fps_toggle(void);  // F + Y

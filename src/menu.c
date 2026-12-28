@@ -1136,6 +1136,32 @@ static void ocr_anki_send_selected(void) {
     snprintf(ocr_anki_msg, sizeof(ocr_anki_msg), "%s", msg[0] ? msg : "Anki: no response");
 }
 
+/* capture + recognize + dictionary-segment the current frame (1: words in ocr_res/ocr_flat_*; ocr_msg on failure) */
+static int ocr_capture_run(void) {
+    if (!ocr_init_once()) return 0;
+    int w = 0, h = 0;
+    uint32_t *px = bf_video_grab(&w, &h);
+    if (!px || w <= 0 || h <= 0) {
+        free(px);
+        snprintf(ocr_msg, sizeof(ocr_msg), "No frame to read");
+        return 0;
+    }
+    int rc = ocr_lookup_run(px, w, h, w * 4, 0, &ocr_res);
+    free(px);
+    if (rc != 0 || ocr_res.n_lines == 0) {
+        snprintf(ocr_msg, sizeof(ocr_msg), "%s", ocr_res.error[0] ? ocr_res.error : "No text found");
+        return 0;
+    }
+    ocr_msg[0] = 0;
+    ocr_build_flat();
+    ocr_sel = ocr_flat_n > 0 ? 0 : -1;
+    ocr_match_sel = 0;
+    ocr_anki_msg[0] = 0;
+    ocr_show_gloss = (ocr_flat_n > 0);
+    ocr_scroll = 0;
+    return 1;
+}
+
 static void ocr_open(void) {
     scr = SC_OCR;
     ocr_scroll = 0;
@@ -1146,36 +1172,86 @@ static void ocr_open(void) {
     ocr_anki_msg[0] = 0;
     dirty_bot = 1;
     if (ocr_busy) return;
-    if (!ocr_init_once()) { ocr_have = 0; return; }
     ocr_busy = 1;
     snprintf(ocr_msg, sizeof(ocr_msg), "Reading screen...");
     dirty_bot = 1;
     redraw();
-
-    int w = 0, h = 0;
-    uint32_t *px = bf_video_grab(&w, &h);
-    if (!px || w <= 0 || h <= 0) {
-        free(px);
-        snprintf(ocr_msg, sizeof(ocr_msg), "No frame to read");
-        ocr_have = 0; ocr_busy = 0; dirty_bot = 1; return;
-    }
-    int rc = ocr_lookup_run(px, w, h, w * 4, 0, &ocr_res);
-    free(px);
+    ocr_have = ocr_capture_run();
     ocr_busy = 0;
-    if (rc != 0 || ocr_res.n_lines == 0) {
-        ocr_have = 0;
-        snprintf(ocr_msg, sizeof(ocr_msg), "%s", ocr_res.error[0] ? ocr_res.error : "No text found");
-    } else {
-        ocr_have = 1;
-        ocr_msg[0] = 0;
-        ocr_build_flat();
-        ocr_sel = 0;
-        ocr_match_sel = 0;
-        ocr_anki_msg[0] = 0;
-        ocr_show_gloss = (ocr_flat_n > 0);
-        ocr_scroll = 0;
-    }
     dirty_bot = 1;
+}
+/* ---- OCR for banana-ui's lower panel: runs headless (the menu stays closed, the game paused by
+ * main.c) and reports on stdout, banana-ui's companion pipe. Lines are tab-separated, fields cleaned
+ * of tabs/newlines: OCRBEGIN <sentence> / OCRWORD <i> <word> / OCRSEL <sel> <match> <matches>
+ * <headword> <reading> <gloss> / OCREND, or OCRFAIL <msg>; after a send, OCRMSG <msg>. ---- */
+static void ocr_panel_clean(char *dst, size_t cap, const char *src) {
+    size_t o = 0;
+    if (!cap) return;
+    for (const char *p = src ? src : ""; *p && o + 1 < cap; p++) {
+        char c = *p;
+        dst[o++] = (c == '\t' || c == '\n' || c == '\r') ? ' ' : c;
+    }
+    dst[o] = 0;
+}
+static void ocr_panel_emit_sel(void) {
+    char hw[64] = "", rd[64] = "", gl[OCR_GLOSS_MAX] = "";
+    int mi = 0, nm = 0;
+    if (ocr_sel >= 0 && ocr_sel < ocr_flat_n) {
+        OcrWord *ow = &ocr_res.lines[ocr_flat_line[ocr_sel]].words[ocr_flat_word[ocr_sel]];
+        nm = ow->n_matches;
+        if (nm > 0) {
+            mi = ocr_match_sel; if (mi < 0) mi = 0; if (mi >= nm) mi = nm - 1;
+            OcrMatch *m = &ow->matches[mi];
+            ocr_panel_clean(hw, sizeof hw, m->headword[0] ? m->headword : ow->word);
+            ocr_panel_clean(rd, sizeof rd, m->reading);
+            ocr_panel_clean(gl, sizeof gl, m->gloss);
+        }
+    }
+    printf("OCRSEL\t%d\t%d\t%d\t%s\t%s\t%s\n", ocr_sel, nm ? mi + 1 : 0, nm, hw, rd, gl);
+    fflush(stdout);
+}
+void bf_ocr_panel_run(void) {
+    char clean[512];
+    if (!ocr_capture_run() || ocr_flat_n <= 0) {
+        ocr_panel_clean(clean, sizeof clean, ocr_flat_n <= 0 && ocr_msg[0] ? ocr_msg : "No dictionary words found");
+        printf("OCRFAIL\t%s\n", clean);
+        fflush(stdout);
+        return;
+    }
+    ocr_panel_clean(clean, sizeof clean, ocr_res.n_lines > 0 ? ocr_res.lines[0].text : "");
+    printf("OCRBEGIN\t%s\n", clean);
+    for (int i = 0; i < ocr_flat_n; i++) {
+        OcrWord *ow = &ocr_res.lines[ocr_flat_line[i]].words[ocr_flat_word[i]];
+        char wbuf[OCR_TEXT_MAX];
+        ocr_panel_clean(wbuf, sizeof wbuf, ow->word);
+        printf("OCRWORD\t%d\t%s\n", i, wbuf);
+    }
+    ocr_panel_emit_sel();
+    printf("OCREND\n");
+    fflush(stdout);
+}
+int bf_ocr_panel_index(void) { return (ocr_sel >= 0 && ocr_sel < ocr_flat_n) ? ocr_sel : -1; }
+void bf_ocr_panel_sel(int i) {
+    if (i < 0 || i >= ocr_flat_n) return;
+    ocr_sel = i; ocr_match_sel = 0; ocr_scroll = 0; ocr_anki_msg[0] = 0;
+    ocr_panel_emit_sel();
+}
+void bf_ocr_panel_match(int d) {
+    if (ocr_sel < 0 || ocr_sel >= ocr_flat_n) return;
+    OcrWord *ow = &ocr_res.lines[ocr_flat_line[ocr_sel]].words[ocr_flat_word[ocr_sel]];
+    if (ow->n_matches <= 1) return;
+    int n = ocr_match_sel + d;
+    if (n < 0) n = ow->n_matches - 1;
+    if (n >= ow->n_matches) n = 0;
+    ocr_match_sel = n; ocr_scroll = 0; ocr_anki_msg[0] = 0;
+    ocr_panel_emit_sel();
+}
+void bf_ocr_panel_send(void) {
+    char clean[128];
+    ocr_anki_send_selected();
+    ocr_panel_clean(clean, sizeof clean, ocr_anki_msg);
+    printf("OCRMSG\t%s\n", clean);
+    fflush(stdout);
 }
 #else
 static void ocr_open(void) {
@@ -1183,6 +1259,11 @@ static void ocr_open(void) {
     snprintf(ocr_msg, sizeof(ocr_msg), "OCR not built in this build");
     dirty_bot = 1;
 }
+void bf_ocr_panel_run(void) { printf("OCRFAIL\tOCR not built in this build\n"); fflush(stdout); }
+int bf_ocr_panel_index(void) { return -1; }
+void bf_ocr_panel_sel(int i) { (void)i; }
+void bf_ocr_panel_match(int d) { (void)d; }
+void bf_ocr_panel_send(void) { printf("OCRMSG\tOCR not built in this build\n"); fflush(stdout); }
 #endif
 
 /* ---------- bottom panel ---------- */
