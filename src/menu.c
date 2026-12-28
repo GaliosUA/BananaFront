@@ -868,10 +868,8 @@ static int ocr_file_at(const char *dir, const char *name) {
 }
 
 static int ocr_init_once(void) {
-    static int tried, ok;
-    if (ok) return 1;
-    if (tried) return 0;
-    tried = 1;
+    static int ok;
+    if (ok) return 1;   /* a failed init is retried on the next open (and its error shown again) */
     const char *cands[3];
     cands[0] = getenv("BANANAFRONT_OCR_DIR");
     if (!cands[0] || !cands[0][0]) cands[0] = getenv("DSFLIP_OCR_DIR");
@@ -1561,7 +1559,7 @@ static void draw_bottom(void) {
                             len++;
                             if (len >= (int)sizeof(ln) - 1) break;
                             ln[len] = 0;
-                            if (text_w(&F_REG, ln, S(15), 9999) > maxw) {
+                            if (text_w(&F_REG, ln, S(19), 9999) > maxw) {
                                 if (last_space > 0) { len = last_space; ln[len] = 0; }
                                 else { len--; if (len < 1) len = 1; ln[len] = 0; }
                                 break;
@@ -1569,8 +1567,8 @@ static void draw_bottom(void) {
                         }
                         ln[len] = 0;
                         if (gy2 >= gloss_top && gy2 < gy1)
-                            text(c, &F_REG, ln, gx0 + S(14), gy2, S(15), C_BODY, gx1-gx0-S(28), 0);
-                        gy2 += S(20);
+                            text(c, &F_REG, ln, gx0 + S(14), gy2, S(19), C_BODY, gx1-gx0-S(28), 0);
+                        gy2 += S(24);
                         p += len;
                         if (*p == '\n') p++;
                         while (*p == ' ') p++;
@@ -1578,7 +1576,7 @@ static void draw_bottom(void) {
                     }
                 }
                 if (ow->n_matches == 0 && gy2 >= gloss_top && gy2 < gy1)
-                    text(c, &F_REG, "No dictionary match.", gx0 + S(12), gy2, S(15), C_GREY, gx1-gx0-S(24), 0);
+                    text(c, &F_REG, "No dictionary match.", gx0 + S(12), gy2, S(19), C_GREY, gx1-gx0-S(24), 0);
                 if (ocr_anki_msg[0]) {
                     int my = gy1 - S(22);
                     if (my < gloss_top) my = gloss_top;

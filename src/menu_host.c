@@ -4,8 +4,10 @@
 // export and RetroAchievements are kept alive and the command pipe is read (MENU_TOGGLE / QUIT close it).
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <fcntl.h>
 #include <linux/input.h>
 #include <poll.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,13 +21,56 @@
 #include "video.h"
 
 static bool menu_open, close_req;
+static int canvas_w, canvas_h;
+
+/* the touchscreen (the bottom panel's, excluded by input.c): the menu's taps reach it here, as
+ * BM_EV_TOUCH in canvas pixels, so the OCR screen's word chips can be tapped */
+static int touch_fd = -2, touch_maxx, touch_maxy, touch_x, touch_y, touch_down;
+static int touch_pending, touch_px, touch_py;
+static void touch_open(void)
+{
+    touch_fd = -1;
+    for (int i = 0; i < 32 && touch_fd < 0; i++) {
+        char path[64]; snprintf(path, sizeof path, "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY | O_NONBLOCK);
+        if (fd < 0) continue;
+        struct input_absinfo ax, ay;
+        if (ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > 0 &&
+            ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > 0) {
+            touch_fd = fd; touch_maxx = ax.maximum; touch_maxy = ay.maximum;
+        } else close(fd);
+    }
+}
+static void touch_poll(void)
+{
+    if (touch_fd == -2) touch_open();
+    if (touch_fd < 0) return;
+    struct input_event ev[16];
+    int n = (int)read(touch_fd, ev, sizeof ev);
+    if (n <= 0) return;
+    for (int i = 0; i + (int)sizeof(ev[0]) <= n; i += (int)sizeof(ev[0])) {
+        const struct input_event* e = (const struct input_event*)((const char*)ev + i);
+        if (e->type == EV_ABS && e->code == ABS_MT_POSITION_X) touch_x = e->value;
+        else if (e->type == EV_ABS && e->code == ABS_MT_POSITION_Y) touch_y = e->value;
+        else if (e->type == EV_KEY && e->code == BTN_TOUCH) {
+            if (e->value && !touch_down && canvas_w > 0 && canvas_h > 0) {
+                touch_pending = 1;
+                touch_px = touch_maxx > 0 ? touch_x * canvas_w / touch_maxx : 0;
+                touch_py = touch_maxy > 0 ? touch_y * canvas_h / touch_maxy : 0;
+            }
+            touch_down = e->value != 0;
+        }
+    }
+}
 static double next_service;
 
 static int canvas(void* ctx, int panel, uint32_t** px, int* pitch, int* w, int* h)
 {
     (void)ctx;
     if (panel == 0) return -1;  // (one panel: the menu's controls half only)
-    return bf_video_canvas(px, pitch, w, h);
+    int rc = bf_video_canvas(px, pitch, w, h);
+    if (rc == 0 && w && h) { canvas_w = *w; canvas_h = *h; }
+    return rc;
 }
 static void show(void* ctx, int panel, int k) { (void)ctx; if (panel == 1) bf_video_canvas_show(k); }
 static int grab_top(void* ctx, uint32_t* dst, int pitch, int w, int h) { (void)ctx; (void)dst; (void)pitch; (void)w; (void)h; return 0; }
@@ -53,6 +98,12 @@ static int poll_ev(void* ctx, bmenu_ev* ev)
 {
     (void)ctx;
     // (the menu's loop calls this every few ms: the pads, the pipe, and the companion/RA a few times a second)
+    touch_poll();
+    if (touch_pending) {
+        touch_pending = 0;
+        *ev = (bmenu_ev){ .kind = BM_EV_TOUCH, .x = touch_px, .y = touch_py };
+        return 1;
+    }
     int fds[16];
     const int n = bf_input_fds(fds, 16);
     struct pollfd pf[16];
