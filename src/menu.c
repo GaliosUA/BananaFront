@@ -1152,6 +1152,8 @@ static void ocr_open(void) {
         ocr_sel = 0;
         ocr_match_sel = 0;
         ocr_anki_msg[0] = 0;
+        ocr_show_gloss = (ocr_flat_n > 0);
+        ocr_scroll = 0;
     }
     dirty_bot = 1;
 }
