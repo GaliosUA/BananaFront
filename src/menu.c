@@ -1518,9 +1518,9 @@ static void draw_bottom(void) {
                     snprintf(title, sizeof(title), "%s  [%s]", ow->word, cur->reading);
                 else
                     snprintf(title, sizeof(title), "%s", ow->word);
-                if (gy2 + S(20) >= gloss_top && gy2 < gy1)
+                if (gy2 >= gloss_top && gy2 < gy1)
                     text(c, &F_MED, title, gx0 + S(10), gy2, S(20), C_LIGHT, gx1-gx0-S(120), 0);
-                if (ow->n_matches > 1) {
+                if (ow->n_matches > 1 && gy2 >= gloss_top && gy2 < gy1) {
                     char mcount[32]; snprintf(mcount, sizeof(mcount), "%d/%d", mi + 1, ow->n_matches);
                     text(c, &F_REG, mcount, gx1 - S(10), gy2 + S(2), S(14), C_CYAN, 0, 2);
                 }
@@ -1546,7 +1546,7 @@ static void draw_bottom(void) {
                             }
                         }
                         ln[len] = 0;
-                        if (gy2 + S(16) >= gloss_top && gy2 < gy1)
+                        if (gy2 >= gloss_top && gy2 < gy1)
                             text(c, &F_REG, ln, gx0 + S(14), gy2, S(15), C_BODY, gx1-gx0-S(28), 0);
                         gy2 += S(20);
                         p += len;
@@ -1555,7 +1555,7 @@ static void draw_bottom(void) {
                         if (gy2 > gy1 + S(400)) { p = ""; break; }
                     }
                 }
-                if (ow->n_matches == 0 && gy2 + S(16) >= gloss_top && gy2 < gy1)
+                if (ow->n_matches == 0 && gy2 >= gloss_top && gy2 < gy1)
                     text(c, &F_REG, "No dictionary match.", gx0 + S(12), gy2, S(15), C_GREY, gx1-gx0-S(24), 0);
                 if (ocr_anki_msg[0]) {
                     int my = gy1 - S(22);
