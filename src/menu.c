@@ -863,6 +863,7 @@ static int ocr_init_once(void) {
     const char *dir = getenv("BANANAFRONT_OCR_DIR");
     if (!dir || !dir[0]) dir = getenv("DSFLIP_OCR_DIR");
     if (!dir || !dir[0]) dir = "/data/banana/ocr";
+    { char test[560]; snprintf(test,sizeof(test),"%s/VOCR6.2_N_w8g2.vocr", dir); FILE *tf=fopen(test,"rb"); if(tf) fclose(tf); else dir="/usr/share/superdrastic/ocr"; }
     char model[512], spot[512], dict[512];
     snprintf(model, sizeof(model), "%s/VOCR6.2_N_w8g2.vocr", dir);
     snprintf(spot, sizeof(spot), "%s/textspot8_t64n8c16_w8.vtsp", dir);
