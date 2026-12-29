@@ -1830,10 +1830,7 @@ static void back(void) {
     case SC_QUIT_NOSAVE: scr = SC_QUIT; dirty_bot = 1; break;
     case SC_MIC: case SC_CHEAT: scr = SC_SET; dirty_bot = 1; break;
 #ifdef DSFLIP_OCR
-    case SC_OCR:
-        if (ocr_show_gloss) { ocr_show_gloss = 0; ocr_scroll = 0; dirty_bot = 1; }
-        else { scr = SC_MAIN; dirty_top = dirty_bot = 1; }
-        break;
+    case SC_OCR: play(SND_BACK); close_menu(); break;   /* B leaves OCR straight to the game */
 #endif
     default: scr = SC_MAIN; dirty_top = dirty_bot = 1; break;
     }
