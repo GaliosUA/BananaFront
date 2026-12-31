@@ -541,7 +541,7 @@ static void job(const char* j)
     else if (!strcmp(j, "menu")) frontend_menu();
     else if (!strcmp(j, "pause")) paused = !paused;
     else if (!strcmp(j, "screenshot")) frontend_screenshot();
-    else if (!strcmp(j, "ocr")) frontend_menu_ocr();
+    else if (!strcmp(j, "ocr")) { if (!paused) { paused = true; ocr_panel_paused = true; } bf_ocr_panel_run(); }
 }
 
 static bool hotkeys_on;
