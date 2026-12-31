@@ -1142,6 +1142,7 @@ static void ocr_anki_send_selected(void) {
 
 /* capture + recognize + dictionary-segment the current frame (1: words in ocr_res/ocr_flat_*; ocr_msg on failure) */
 static int ocr_capture_run(void) {
+    ocr_have = 0;
     if (!ocr_init_once()) return 0;
     int w = 0, h = 0;
     uint32_t *px = bf_video_grab(&w, &h);
@@ -1163,6 +1164,7 @@ static int ocr_capture_run(void) {
     ocr_anki_msg[0] = 0;
     ocr_show_gloss = (ocr_flat_n > 0);
     ocr_scroll = 0;
+    ocr_have = 1;
     return 1;
 }
 
